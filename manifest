@@ -1,0 +1,13 @@
+appname               = Unbox
+version               = 1.0.0
+display_name          = Unbox
+desc                  = 压缩文件预览与解压工具
+platform              = all
+source                = thirdparty
+os_min_version        = 1.2.0401
+maintainer            = Huelse
+maintainer_url        = https://github.com/Huelse
+distributor           = Huelse
+distributor_url       = https://github.com/Huelse
+desktop_uidir         = ui
+desktop_applaunchname = Unbox.Application
