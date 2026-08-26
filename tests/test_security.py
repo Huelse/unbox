@@ -108,22 +108,39 @@ class SpecialEntryTest(unittest.TestCase):
 
 
 class BombGuardTest(unittest.TestCase):
+    """阈值一律显式传入：默认值可被环境变量覆盖，测试不应依赖运行环境。"""
+
+    GIB = 1024 * 1024 * 1024
+
+    def guard(self, archive_size, ratio=200, min_written=None):
+        return security.BombGuard(
+            archive_size=archive_size, ratio=ratio, min_written=min_written or self.GIB
+        )
+
     def test_small_archive_high_ratio_not_triggered_below_floor(self):
-        guard = security.BombGuard(archive_size=1024)
+        guard = self.guard(archive_size=1024)
         guard.add(500 * 1024 * 1024)  # 高倍率但未超过 1GiB 绝对量
         guard.check()  # 不应抛出
 
     def test_bomb_detected(self):
-        guard = security.BombGuard(archive_size=1024 * 1024)  # 1MiB 包
+        guard = self.guard(archive_size=1024 * 1024)  # 1MiB 包
         with self.assertRaises(SecurityError) as ctx:
             for _ in range(40):
                 guard.add(64 * 1024 * 1024)  # 累计 2.5GiB，倍率 2560
         self.assertEqual(ctx.exception.code, "bomb_suspected")
 
     def test_normal_ratio_ok(self):
-        guard = security.BombGuard(archive_size=2 * 1024 * 1024 * 1024)
+        guard = self.guard(archive_size=2 * self.GIB)
         for _ in range(40):
             guard.add(64 * 1024 * 1024)  # 2.5GiB / 2GiB，倍率约 1.25
+
+    def test_check_interval_never_exceeds_floor(self):
+        """采样间隔必须 <= 判定下限，否则阈值调低后第一个采样点永远到不了。"""
+        guard = security.BombGuard(archive_size=1024, ratio=50, min_written=4 * 1024 * 1024)
+        self.assertLessEqual(guard.check_interval, 4 * 1024 * 1024)
+        with self.assertRaises(SecurityError):
+            for _ in range(10):
+                guard.add(1024 * 1024)
 
 
 class FreeSpaceTest(unittest.TestCase):

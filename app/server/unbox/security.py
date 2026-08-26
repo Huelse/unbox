@@ -29,10 +29,22 @@ MAX_ENTRY_NAME_LEN = 4096
 #: 单个路径段的最大长度（多数文件系统上限 255 字节）
 MAX_SEGMENT_LEN = 255
 
+def _env_int(name: str, default: int) -> int:
+    """允许用环境变量覆盖阈值：小内存/小容量设备可以调得更严。"""
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 #: 炸弹判定：膨胀比阈值（解出字节 / 压缩包字节）
-BOMB_RATIO = 200
+BOMB_RATIO = _env_int("UNBOX_BOMB_RATIO", 200)
 #: 炸弹判定：低于该已写出量不判定，避免误伤小包（1 GiB）
-BOMB_MIN_WRITTEN = 1024 * 1024 * 1024
+BOMB_MIN_WRITTEN = _env_int("UNBOX_BOMB_MIN_WRITTEN", 1024 * 1024 * 1024)
 #: 炸弹检查的采样间隔（64 MiB）
 BOMB_CHECK_INTERVAL = 64 * 1024 * 1024
 #: 目标磁盘需保留的余量，避免把卷写满（256 MiB）
@@ -181,14 +193,16 @@ class BombGuard:
         archive_size: int,
         ratio: int = BOMB_RATIO,
         min_written: int = BOMB_MIN_WRITTEN,
-        check_interval: int = BOMB_CHECK_INTERVAL,
+        check_interval: Optional[int] = None,
     ) -> None:
         self.archive_size = max(int(archive_size), 1)
         self.ratio = ratio
         self.min_written = min_written
-        self.check_interval = check_interval
+        # 采样间隔不能大于判定下限，否则阈值调低后第一个采样点永远到不了，
+        # 判定形同虚设（把下限调到 4MiB 而间隔仍是 64MiB 时就是这样）。
+        self.check_interval = check_interval or max(1, min(BOMB_CHECK_INTERVAL, min_written))
         self.written = 0
-        self._next_check = check_interval
+        self._next_check = self.check_interval
 
     def add(self, nbytes: int) -> None:
         """累计写出字节数，越过采样点时执行判定。"""

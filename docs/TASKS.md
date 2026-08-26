@@ -99,3 +99,24 @@ README §7 写的是「非法则抛 SecurityError」。字面执行会导致：�
 - [x] `/api/capabilities`、`/api/session`、`/api/fs/list`、`/api/health`、静态文件服务
 - 验收：`python3 app/server/server.py --port 8099` 可浏览授权目录；`--socket` 模式经 curl 验证；
   越权路径返回 `path_not_authorized`；`/api/` 下未知路径返回 JSON 404 而非 SPA 回退。
+
+### P1（后端）— zip/tar 核心 ✅
+- [x] `unbox.encoding` + `unbox.engines.zip_engine`：GBK/Big5/Shift_JIS 探测与解码
+- [x] `unbox.engines.tar_engine`：tar / tar.gz / tar.bz2 / tar.xz + 单文件压缩
+- [x] `unbox.archive`：授权校验 → 选引擎 → 列条目 → SQLite 缓存（key = 文件指纹 + 编码）
+- [x] `unbox.tasks`：threading + queue 任务队列，状态机、进度、取消回滚、按 uid 隔离、
+      重启后遗留任务标记「已中断」、`shutdown` 有超时预算
+- [x] API：`/api/archive/list`、`/api/archive/password`、`/api/archive/encodings`、
+      `/api/tasks/extract`、`/api/tasks`、`/api/tasks/{id}`、`/api/tasks/{id}/cancel`
+- 验收（端到端 curl 实测）：
+  - GBK zip 列目录不乱码、切换编码生效、非法编码被拒；
+  - GBK 文件名正确落盘（`工作文档/年度报告.docx`）；
+  - 恶意穿越包：解出 2 个正常文件、拦截 3 条、目标目录外零泄漏；
+  - 解压炸弹：状态 `bomb_suspected`，半成品已回滚，目标目录为空。
+- 单测 70 条全绿（security 25 / encoding 14 / engines 20 / tasks 11）
+
+### D9 — 炸弹采样间隔必须 ≤ 判定下限
+`BombGuard` 原本固定每 64MiB 采样一次，而判定下限是 1GiB。当下限被调低（环境变量或测试）
+时，第一个采样点永远到不了，判定形同虚设。已改为 `check_interval = min(64MiB, min_written)`，
+并在每个条目写完后补一次 `check()`——单个超大文件可能一次都没跨过采样点。
+同时把 `UNBOX_BOMB_RATIO` / `UNBOX_BOMB_MIN_WRITTEN` 开放为环境变量，便于小容量设备调严。

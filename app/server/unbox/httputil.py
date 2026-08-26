@@ -92,12 +92,19 @@ def _no_store_headers(handler: BaseHTTPRequestHandler) -> None:
     handler.send_header("X-Content-Type-Options", "nosniff")
 
 
-def write_json(handler: BaseHTTPRequestHandler, payload: Any, status: int = 200) -> None:
+def write_json(
+    handler: BaseHTTPRequestHandler,
+    payload: Any,
+    status: int = 200,
+    extra_headers: Optional[Dict[str, str]] = None,
+) -> None:
     """输出 JSON 响应。"""
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))
+    for key, value in (extra_headers or {}).items():
+        handler.send_header(key, value)
     _no_store_headers(handler)
     handler.end_headers()
     if handler.command != "HEAD":

@@ -333,6 +333,8 @@ class ArchiveEngine:
             ctx.current_entry = entry.name
             self._ensure_dir(os.path.dirname(resolved), ctx)
             self._write_entry(entry, resolved, ctx)
+            # 每个条目结束时再判定一次：单个超大文件可能一次都没跨过采样点
+            ctx.bomb_guard.check()
             ctx.done_files += 1
             extracted += 1
 

@@ -77,7 +77,7 @@ class Application:
         paths.ensure_runtime_dirs()
         self.capabilities  # 触发探测，把结果写进日志
         self.cache.startup()
-        # 任务管理器在 P1 引入后于此启动
+        self.tasks.startup()
 
     def shutdown(self, timeout: float = 8.0) -> None:
         """优雅停止：任务标记为「已中断」并落库，必须在超时内返回。
