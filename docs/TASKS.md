@@ -1,0 +1,71 @@
+# Unbox 实施任务与决策记录
+
+> 本文档随开发同步更新：左侧为 README §11 的阶段清单，下方记录**与 README 规格不一致的取舍**、
+> 以及附录 B「待确认清单」的核对结果。最终汇总给用户。
+
+## 一、平台事实核对结果（附录 B 回填）
+
+核对来源：`https://developer.fnnas.com/llms-full.txt`（150KB 官方全文档快照，2026-08 抓取）+ 本机 `fnpack v1.2.3`。
+
+| 附录 B 待确认项 | 核对结果 |
+|---|---|
+| manifest 字段与依赖声明写法 | 依赖用 `install_dep_apps=python312`（冒号分隔多个，`>` 声明最低版本）。JS SDK 需 `micro_app=true`。网关应用不需要 `service_port`。 |
+| python312 解释器绝对路径 | `/var/apps/python312/target/bin`（官方「运行时环境」文档明确给出） |
+| `config/privilege` schema | `{"defaults":{"run-as":"package"},"username":..,"groupname":..,"join-groups":[..]}`。`run-as` 取 `package`/`root`。共享目录访问**不在此声明**。 |
+| `config/resource` 网关路由 / Unix Socket 声明方式 | **不在 `config/resource`**。网关在 `app/ui/config` 里用 `gatewayPrefix` + `gatewaySocket` 声明。`config/resource` 只有 `data-share` / `usr-local-linker` / `docker-project` / `api-scope`。 |
+| 网关注入的身份头 | 确为 `X-Trim-Userid`，另有 `X-Trim-Isadmin`、`X-Trim-Username`。 |
+| 系统通知 API | 官方开放 API 清单中**没有**通知能力，用应用内任务面板兜底。 |
+| 文件管理器右键菜单 / 文件类型关联 | **支持**。`app/ui/config` 入口加 `fileTypes: ["zip",...]` + `noDisplay: true`，系统打开时追加 `?path=<绝对路径>`。 |
+| 解压产物属主 | 固定为应用运行用户（`run-as: package`）。用户文件访问靠「授权」把 ACL 授予应用用户，不跟随发起用户。需在 UI 明示。 |
+| `@apptemp` 等实际路径 | 安装后以软链暴露：`/var/apps/Unbox/{target,etc,var,tmp,home,shares}` → `/vol{n}/@app{center,conf,data,temp,home}/Unbox`。环境变量 `TRIM_APPDEST/TRIM_PKGETC/TRIM_PKGVAR/TRIM_PKGTMP/TRIM_PKGHOME`。 |
+| 上架审核要求 | 文档未列硬性清单；按最小权限 + 只声明实际用到的 `api-scope` 执行。 |
+
+## 二、与 README 规格的偏差（取舍）
+
+编号对应下方「三、阶段进度」中的实现。
+
+### D1 — 目录布局：用 `app/server` + `app/www`，不用 `app/bin`
+README §3 规划 `app/bin/server.py` 与 `app/bin/static/`。实际 `fnpack create` 脚手架（仓库已有）与官方 Native 示例都用 `app/server`（后端）。
+**取舍**：Python 代码放 `app/server/`，前端静态放 `app/www/`，自带二进制放 `app/bin/7zz`。安装后分别是
+`${TRIM_APPDEST}/server`、`${TRIM_APPDEST}/www`、`${TRIM_APPDEST}/bin/7zz`。
+**影响**：仅路径命名，无功能差异。
+
+### D2 — 仓库根即打包源目录，不引入 `src/`
+README §3 画了 `src/` 一层。仓库现状（`fnpack create` 产物）是根目录即包目录。
+**取舍**：保持现状；`scripts/build.sh` 把包内容复制到 `build/pkg-<arch>/` 干净暂存目录再 `fnpack build`，
+以免 `7-zip/`、`tests/`、`scripts/`、`docs/` 被打进 fpk。
+
+### D3 — 访问模型：统一网关 + Unix Socket（README 猜想已被证实）
+`app/ui/config` 声明 `gatewayPrefix=/app/Unbox`、`gatewaySocket=app.sock`，服务监听 `${TRIM_APPDEST}/app.sock`。
+`protocol`/`port` 字段在网关模式下被忽略，因此 manifest 不写 `service_port`，`checkport=false`。
+
+### D4 — 目录浏览必须建立在「授权」之上，README §5 的 `/api/fs/list` 语义因此收窄
+README 把 `/api/fs/list` 描述成「NAS 目录浏览，只返回当前用户可读项」，隐含「应用能看到整个 NAS」。
+实际平台模型是：应用以独立应用用户运行，**默认看不到任何用户数据**，必须由用户/管理员授权后
+系统才把目标路径的 ACL 授予应用用户。
+**取舍**：`/api/fs/list` 不传 `path` 时返回**授权根目录列表**而非 `/`；传 `path` 时强制校验其位于
+授权根之内（`security.validate_read_path`）。授权入口靠前端 JS SDK 的 `pickUserFile`（P1 接入）。
+**影响**：用户首次使用需要先授权一次目录，这是平台强制的，无法绕过；已在错误码
+`no_authorized_path` / `path_not_authorized` 中给出明确中文引导。
+
+### D5 — 双重权限校验：授权根 + 发起用户 ACL
+授权把 ACL 给的是**应用运行用户**，不代表发起请求的用户本人有权限。因此在授权根校验之外，
+再按 `X-Trim-Userid` 调 `trim.file.checkUserACL`（`access.ensure_readable/ensure_writable`）。
+**取舍**：平台接口不可用时（本地开发、老系统）该检查**降级为放行**并记日志，
+但授权根校验永远生效，是不可绕过的第一道闸。
+
+## 三、阶段进度
+
+### P0 — 可运行骨架 ✅
+- [x] `server.py` / `unbox.server`：http.server 多线程 + Unix Socket 与 TCP 双模式 + 优雅停止（清理 socket）
+- [x] `unbox.router`：路由表 + 统一网关前缀归一化（`/app/Unbox/x` 与 `/x` 等价，且不误伤 `/app/Unboxer`）
+- [x] `unbox.auth`：`X-Trim-Userid` / `X-Trim-Isadmin` / `X-Trim-Username` 解析，开发模式回退 `dev`
+- [x] `unbox.security`：路径穿越 / 链接逃逸 / 炸弹 / 授权根 校验层，**24 条单测全绿**
+- [x] `unbox.access` + `unbox.openapi`：授权路径解析、平台后端 API（Unix Socket + `TRIM_API_TOKEN`）
+- [x] `unbox.formats`：扩展名 + 魔数双路径格式识别（含分卷命名规则）
+- [x] `unbox.capabilities`：7zz / unrar / zstd / 标准库模块 探测，输出格式可用性矩阵
+- [x] `unbox.cache`：SQLite 索引缓存 + 任务表 schema（v1，含迁移落点）
+- [x] `unbox.sessions`：密码会话（纯内存、按 uid + 包路径隔离）
+- [x] `/api/capabilities`、`/api/session`、`/api/fs/list`、`/api/health`、静态文件服务
+- 验收：`python3 app/server/server.py --port 8099` 可浏览授权目录；`--socket` 模式经 curl 验证；
+  越权路径返回 `path_not_authorized`；`/api/` 下未知路径返回 JSON 404 而非 SPA 回退。
