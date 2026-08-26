@@ -120,3 +120,38 @@ README §7 写的是「非法则抛 SecurityError」。字面执行会导致：�
 时，第一个采样点永远到不了，判定形同虚设。已改为 `check_interval = min(64MiB, min_written)`，
 并在每个条目写完后补一次 `check()`——单个超大文件可能一次都没跨过采样点。
 同时把 `UNBOX_BOMB_RATIO` / `UNBOX_BOMB_MIN_WRITTEN` 开放为环境变量，便于小容量设备调严。
+
+### P1（前端）— 条目浏览 + 解压 + 任务面板 ✅
+- [x] 零构建原生 ES Module：`util.js` / `api.js` / `sdk.js` / `ui.js` / `app.js`
+- [x] 压缩包浏览页：面包屑、条目表格（勾选、目录下钻、单文件预览）、工具栏
+      （解压全部 / 解压所选 / 全选本层 / 编码切换 / 密码 / 刷新）
+- [x] 任务面板：进度条、按状态着色、拦截条目详情、取消、清空历史；
+      有活跃任务时 1 秒轮询，空闲退到 6 秒
+- [x] 目录选择弹窗与压缩包选择弹窗，均带「授权新目录 / 授权压缩文件」入口
+- [x] 密码弹窗、通用模态框、轻提示
+- [x] `?path=` 直达（对应文件管理器「用 Unbox 打开」）
+- [x] 明暗主题跟随、移动端窄屏适配、全中文界面
+- 验收：`scripts/check.sh` 一键跑通「Python 单测 + 启动自检 + 前端 import 图校验 +
+  前端渲染冒烟（首屏 / 打开 GBK 包两屏断言）」
+
+### D10 — 前端零构建，直接内联官方 JS SDK 的 ESM 产物
+授权能力（`pickUserFile` / `authorizeUserFile`）来自官方 npm 包 `@trimjs/web-app`，
+但本项目坚持零构建、不引入 node_modules 与打包工具。
+**取舍**：把该包 0.4.2 的 `dist/index.js`（自包含、无 import、无运行时依赖）
+原样放进 `app/www/vendor/trim-web-app.js`，由浏览器直接 `import`。升级方式写在
+`app/www/vendor/README.md` 里。SDK 加载/初始化失败时前端整体降级为
+「引导用户去应用设置里手动授权」，功能不中断。
+
+### D11 — 前端渲染测试用自写 DOM 垫片，不用 jsdom / playwright
+开发机上的 headless Chrome 缺 `libnspr4` 等系统库无法启动，而装 jsdom 又违反零 node_modules。
+**取舍**：写了约 150 行的 `tests/frontend/domshim.mjs`，覆盖 `el()` / `mount()` 用到的全部
+DOM API，配合把 `file://` 请求重写回真实 HTTP 服务的 fetch 垫片，在 Node 里跑真实前端代码。
+**收获**：这套检查真的抓到了问题——SDK 初始化时的宿主握手会在独立浏览器环境里产生一个
+接不到的 rejected promise，已改为「只构造实例、不在初始化阶段握手」。
+
+### D12 — preview.py 提前到 P1 交付
+README 把单文件预览排在 P2。但前端的条目表格点击文件名就应该能看内容，
+否则 P1 的界面是残的。
+**取舍**：`preview.py` 与 `/api/archive/preview` 在 P1 一并实现（文本探测编码转 UTF-8、
+限 5MB、截断置 `X-Truncated`；图片透传限 32MB；其余类型明确拒绝并给中文说明）。
+P2 只需为 7z/rar 引擎补上流式读取即可复用同一套逻辑。

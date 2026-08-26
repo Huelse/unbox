@@ -278,3 +278,66 @@ def encode_name(name: str, encoding: Optional[str]) -> bytes:
 def candidate_list() -> List[str]:
     """供前端「切换编码」下拉框使用的候选列表。"""
     return list(CANDIDATES)
+
+
+#: 文本内容探测的候选编码（比文件名多了 GB18030 与 UTF-16）
+TEXT_CANDIDATES: Tuple[str, ...] = (
+    "utf-8", "gb18030", "big5", "shift_jis", "euc-kr", "cp1252", "latin-1",
+)
+
+
+def detect_text(data: bytes) -> Tuple[str, str]:
+    """探测一段文本的编码并解码，返回 ``(文本, 编码名)``。
+
+    与文件名探测共用打分函数，但候选集更宽：正文里出现生僻字是正常的，
+    所以这里更看重「能否无异常解码」与替换字符的比例。
+    """
+    if not data:
+        return "", "utf-8"
+
+    # BOM 是确定性信息，优先于任何猜测
+    for bom, name in (
+        (b"\xef\xbb\xbf", "utf-8-sig"),
+        (b"\xff\xfe\x00\x00", "utf-32-le"),
+        (b"\x00\x00\xfe\xff", "utf-32-be"),
+        (b"\xff\xfe", "utf-16-le"),
+        (b"\xfe\xff", "utf-16-be"),
+    ):
+        if data.startswith(bom):
+            try:
+                return data.decode(name), name
+            except UnicodeDecodeError:
+                break
+
+    best_text = None
+    best_name = "utf-8"
+    best_score = -1.0
+    for candidate in TEXT_CANDIDATES:
+        try:
+            text = data.decode(candidate)
+        except (UnicodeDecodeError, LookupError):
+            continue
+        score = score_text(text[:4000], candidate)
+        if candidate == "utf-8":
+            # UTF-8 能解通就几乎一定是 UTF-8：它的多字节序列约束极强，
+            # 其他编码的字节流碰巧构成合法 UTF-8 的概率很低。
+            score += 0.25
+        if score > best_score:
+            best_score, best_text, best_name = score, text, candidate
+
+    if best_text is None:
+        return data.decode("utf-8", "replace"), "utf-8"
+    return best_text, best_name
+
+
+def looks_binary(data: bytes) -> bool:
+    """粗判是否为二进制内容：含 NUL，或不可打印字节占比过高。"""
+    if not data:
+        return False
+    if b"\x00" in data[:8192]:
+        return True
+    sample = data[:8192]
+    printable = sum(
+        1 for byte in sample if byte in (9, 10, 13) or 32 <= byte < 127 or byte >= 0x80
+    )
+    return printable / len(sample) < 0.85

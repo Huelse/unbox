@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unbox 授权</title>
+<style>
+  body { margin: 0; display: grid; place-items: center; height: 100vh;
+         font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         color: #444; background: #fff; }
+  @media (prefers-color-scheme: dark) { body { background: #1c1c1e; color: #ddd; } }
+</style>
+</head>
+<body>
+<p id="msg">正在处理授权结果…</p>
+<script type="module">
+/**
+ * openAppAuth 的回调页。
+ * 只做两件事：解析结果、通知原页面（同源校验后）并关闭自己。
+ */
+const message = document.getElementById('msg');
+try {
+  const { TrimApp } = await import('./vendor/trim-web-app.js');
+  const sdk = new TrimApp();
+  const result = sdk.parseAppAuthCallback(window.location.href);
+
+  if (window.opener && !window.opener.closed) {
+    window.opener.postMessage({ type: 'unbox:auth-result', result }, window.location.origin);
+    message.textContent = '授权已完成，正在关闭…';
+    window.close();
+  } else {
+    // 移动端/平板可能把 _blank 打开成新标签页，此时通知不到原页面，
+    // 由原页面的「刷新授权状态」按钮兜底。
+    message.textContent = '授权已完成，请回到 Unbox 页面点击「刷新授权状态」。';
+  }
+} catch (error) {
+  message.textContent = '授权结果解析失败，请回到 Unbox 页面重试。';
+  console.error(error);
+}
+</script>
+</body>
+</html>

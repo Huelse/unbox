@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from . import archive, encoding as encoding_module, fsbrowse, httputil, paths
+from . import archive, encoding as encoding_module, fsbrowse, httputil, paths, preview
 from .errors import BadRequest, NotFound
 from .router import RequestContext, Router
 
@@ -82,6 +82,20 @@ def register(router: Router, app) -> None:
             raise BadRequest("缺少必要参数：password")
         token = archive.verify_password(app, ctx.user, path, password)
         httputil.write_json(ctx.handler, {"password_token": token})
+
+    @router.get("/api/archive/preview")
+    def archive_preview(ctx: RequestContext) -> None:
+        """流式预览压缩包内的单个文件（文本转 UTF-8 / 图片透传）。"""
+        preview.serve(
+            ctx.handler,
+            app,
+            ctx.user,
+            ctx.query.require("path"),
+            ctx.query.require("entry"),
+            encoding=_normalize_encoding(ctx.query.get("encoding")),
+            password_token=ctx.query.get("password_token"),
+            depth=ctx.query.get_int("depth", 1),
+        )
 
     @router.get("/api/archive/encodings")
     def archive_encodings(ctx: RequestContext) -> None:
