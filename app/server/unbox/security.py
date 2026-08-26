@@ -176,21 +176,29 @@ class BombGuard:
     小文件（例如全零镜像）。
     """
 
-    def __init__(self, archive_size: int, ratio: int = BOMB_RATIO) -> None:
+    def __init__(
+        self,
+        archive_size: int,
+        ratio: int = BOMB_RATIO,
+        min_written: int = BOMB_MIN_WRITTEN,
+        check_interval: int = BOMB_CHECK_INTERVAL,
+    ) -> None:
         self.archive_size = max(int(archive_size), 1)
         self.ratio = ratio
+        self.min_written = min_written
+        self.check_interval = check_interval
         self.written = 0
-        self._next_check = BOMB_CHECK_INTERVAL
+        self._next_check = check_interval
 
     def add(self, nbytes: int) -> None:
         """累计写出字节数，越过采样点时执行判定。"""
         self.written += nbytes
         if self.written >= self._next_check:
-            self._next_check = self.written + BOMB_CHECK_INTERVAL
+            self._next_check = self.written + self.check_interval
             self.check()
 
     def check(self) -> None:
-        if self.written <= BOMB_MIN_WRITTEN:
+        if self.written <= self.min_written:
             return
         if self.written / self.archive_size > self.ratio:
             raise SecurityError(
