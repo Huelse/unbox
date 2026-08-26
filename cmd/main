@@ -1,108 +1,151 @@
 #!/bin/bash
+# Unbox 服务启停入口（应用中心调用：start / stop / status）。
+#
+# 关键约束：
+# - stop 必须在超时内返回，否则应用中心判定「停止失败」。服务收到 SIGTERM 后会把
+#   运行中的解压任务标记为「已中断」并落库，这里最多等 12 秒再强杀。
+# - 服务只监听 Unix Socket（统一网关的转发目标），不对外开端口。
 
-LOG_FILE="${TRIM_PKGVAR}/info.log"
-PID_FILE="${TRIM_PKGVAR}/app.pid"
+set -u
 
-# write the command to start your program here 
-CMD=""
+APP_DIR="${TRIM_APPDEST:-/var/apps/Unbox/target}"
+VAR_DIR="${TRIM_PKGVAR:-${APP_DIR}/var}"
+LOG_FILE="${VAR_DIR}/app.log"
+PID_FILE="${VAR_DIR}/app.pid"
+SOCKET_PATH="${APP_DIR}/app.sock"
+GATEWAY_PREFIX="/app/${TRIM_APPNAME:-Unbox}"
+
+# SIGTERM 之后等待服务自行收敛的秒数；服务内部预算 8 秒，这里留 4 秒余量
+STOP_TIMEOUT=12
+
+mkdir -p "${VAR_DIR}" 2>/dev/null || true
 
 log_msg() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> ${LOG_FILE}
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}" 2>/dev/null || true
 }
 
-start_process() {
-    if status; then
-        return 0
-    fi
-
-    log_msg "Starting process ..."
-    # run cmd to start process
-    bash -c "${CMD}" >> ${LOG_FILE} 2>&1 &
-    # write pid to pidfile
-    printf "%s" "$!" > ${PID_FILE}
-    # log_msg "CMD = ${CMD}"
-    # log_msg "pid = $!"
-    return 0
-}
-
-stop_process() {
-    log_msg "Stopping process ..."
-
-    if [ -r "${PID_FILE}" ]; then
-        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
-        
-        log_msg "pid=${pid}"
-        if ! check_process "${pid}"; then
-            # process not exist, delete pidfile
-            rm -f "${PID_FILE}"
-            log_msg "remove pid file 1"
-            return
-        fi
-
-        log_msg "send TERM signal to PID:${pid}..."
-        kill -TERM ${pid} >> ${LOG_FILE} 2>&1
-
-        local count=0
-        while check_process "${pid}" && [ $count -lt 10 ]; do
-            sleep 1
-            count=$((count + 1))
-            log_msg "waiting process terminal... (${count}s/10s)"
-        done
-
-        if check_process "${pid}"; then
-            log_msg "send KILL signal to PID:${pid}..."
-            kill -KILL "${pid}"
-            sleep 1
-            rm -f "${PID_FILE}"
-        else
-            log_msg "process killed... "
-        fi
-    fi
-
-    return 0
-}
-
-check_process() {
-    local pid=$1
-    if kill -0 "${pid}" 2>/dev/null; then
-        return 0  # process exist
-    else
-        return 1  # process not exist
-    fi
-}
-
-status() {
-    if [ -f "${PID_FILE}" ]; then
-        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
-        if check_process "${pid}"; then
-            return 0
-        else
-            # Process is not running but pidfile exists - clean it up
-            rm -f "${PID_FILE}"
-        fi    
-    fi
-
+# 解释器探测：优先应用中心的 python312 运行时，其次系统 python3。
+# 代码本身保持 Python 3.11 兼容，两种都能跑（见 docs/TASKS.md 的 D18）。
+find_python() {
+    local candidate
+    for candidate in \
+        "/var/apps/python312/target/bin/python3" \
+        "/usr/local/python312/bin/python3"
+    do
+        [ -x "${candidate}" ] && { printf '%s' "${candidate}"; return 0; }
+    done
+    candidate="$(command -v python3 2>/dev/null)"
+    [ -n "${candidate}" ] && { printf '%s' "${candidate}"; return 0; }
     return 1
 }
 
-case $1 in
-start)
-    # run start command. exit 0 if success, exit 1 if failed
-    start_process
-    ;;
-stop)
-    # run stop command. exit 0 if success, exit 1 if failed
-    stop_process
-    ;;
-status)
-    # check application status command. exit 0 if running, exit 3 if not running
-    if status; then 
-        exit 0
-    else 
-        exit 3
+check_process() {
+    kill -0 "$1" 2>/dev/null
+}
+
+read_pid() {
+    [ -r "${PID_FILE}" ] || return 1
+    head -n 1 "${PID_FILE}" | tr -d '[:space:]'
+}
+
+status_app() {
+    local pid
+    pid="$(read_pid)" || return 1
+    if [ -n "${pid}" ] && check_process "${pid}"; then
+        return 0
     fi
-    ;;
-*)
-    exit 1
-    ;;
+    rm -f "${PID_FILE}"
+    return 1
+}
+
+start_app() {
+    if status_app; then
+        log_msg "服务已在运行，跳过启动"
+        return 0
+    fi
+
+    local python
+    if ! python="$(find_python)"; then
+        log_msg "未找到 python3 解释器，无法启动"
+        echo "未找到 python3 解释器，请确认系统 Python 可用" > "${TRIM_TEMP_LOGFILE:-/dev/null}"
+        return 1
+    fi
+    log_msg "使用解释器 ${python}（$("${python}" -V 2>&1)）"
+
+    # 上次异常退出可能留下 socket 残留，服务启动时也会清理，这里再兜一次
+    rm -f "${SOCKET_PATH}" 2>/dev/null || true
+    chmod +x "${APP_DIR}/bin/7zz" 2>/dev/null || true
+
+    GATEWAY_PREFIX="${GATEWAY_PREFIX}" \
+    SOCKET_PATH="${SOCKET_PATH}" \
+    "${python}" "${APP_DIR}/server/server.py" --socket "${SOCKET_PATH}" >> "${LOG_FILE}" 2>&1 &
+
+    local pid=$!
+    printf '%s' "${pid}" > "${PID_FILE}"
+    log_msg "服务已启动，pid=${pid}，socket=${SOCKET_PATH}"
+
+    # 快速失败检测：起不来的话应用中心应立刻知道，而不是显示「运行中」
+    local waited=0
+    while [ "${waited}" -lt 20 ]; do
+        if ! check_process "${pid}"; then
+            log_msg "服务启动后立即退出，详见 ${LOG_FILE}"
+            rm -f "${PID_FILE}"
+            tail -n 5 "${LOG_FILE}" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
+            return 1
+        fi
+        [ -S "${SOCKET_PATH}" ] && return 0
+        sleep 0.25
+        waited=$((waited + 1))
+    done
+    log_msg "等待 socket 创建超时，但进程仍在运行，按启动成功处理"
+    return 0
+}
+
+stop_app() {
+    local pid
+    if ! pid="$(read_pid)" || [ -z "${pid}" ]; then
+        rm -f "${PID_FILE}" "${SOCKET_PATH}"
+        return 0
+    fi
+
+    if ! check_process "${pid}"; then
+        rm -f "${PID_FILE}" "${SOCKET_PATH}"
+        return 0
+    fi
+
+    log_msg "向 pid=${pid} 发送 TERM，等待任务收敛"
+    kill -TERM "${pid}" 2>/dev/null
+
+    local waited=0
+    while check_process "${pid}" && [ "${waited}" -lt "${STOP_TIMEOUT}" ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+
+    if check_process "${pid}"; then
+        log_msg "等待 ${STOP_TIMEOUT}s 后仍未退出，发送 KILL"
+        kill -KILL "${pid}" 2>/dev/null
+        sleep 1
+    else
+        log_msg "服务已正常退出"
+    fi
+
+    rm -f "${PID_FILE}" "${SOCKET_PATH}"
+    return 0
+}
+
+case "${1:-}" in
+    start)
+        start_app
+        ;;
+    stop)
+        stop_app
+        ;;
+    status)
+        status_app && exit 0 || exit 3
+        ;;
+    *)
+        echo "用法: $0 {start|stop|status}" >&2
+        exit 1
+        ;;
 esac

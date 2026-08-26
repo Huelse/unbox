@@ -1,5 +1,21 @@
 #!/bin/bash
+# 升级前：停服务、备份配置与任务库。
 
-### This script is called before the user upgrades the application.
+set -u
+
+VAR_DIR="${TRIM_PKGVAR:-}"
+ETC_DIR="${TRIM_PKGETC:-}"
+BACKUP_DIR="${TRIM_TEMP_UPGRADE_FOLDER:-/tmp}/unbox-backup"
+CMD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ -x "${CMD_DIR}/main" ]; then
+    "${CMD_DIR}/main" stop >/dev/null 2>&1 || true
+fi
+
+mkdir -p "${BACKUP_DIR}" 2>/dev/null || true
+[ -n "${VAR_DIR}" ] && [ -f "${VAR_DIR}/unbox.db" ] && \
+    cp -f "${VAR_DIR}/unbox.db" "${BACKUP_DIR}/unbox.db" 2>/dev/null || true
+[ -n "${ETC_DIR}" ] && [ -d "${ETC_DIR}" ] && \
+    cp -rf "${ETC_DIR}/." "${BACKUP_DIR}/etc/" 2>/dev/null || true
 
 exit 0

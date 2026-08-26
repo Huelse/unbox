@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from . import archive, encoding as encoding_module, fsbrowse, httputil, paths, preview
+from . import archive, encoding as encoding_module, fsbrowse, httputil, paths, preview, settings
 from .errors import BadRequest, NotFound
 from .router import RequestContext, Router
 
@@ -22,6 +22,7 @@ def register(router: Router, app) -> None:
         payload = app.capabilities.to_dict()
         payload["gateway_prefix"] = app.gateway_prefix
         payload["version"] = _version()
+        payload["settings"] = settings.to_dict()
         httputil.write_json(ctx.handler, payload)
 
     @router.get("/api/session")
@@ -62,7 +63,7 @@ def register(router: Router, app) -> None:
             encoding=_normalize_encoding(ctx.query.get("encoding")),
             password_token=ctx.query.get("password_token"),
             refresh=ctx.query.get_bool("refresh"),
-            depth=ctx.query.get_int("depth", 1),
+            chain=archive.parse_chain(ctx.query.get("nested")),
         )
         headers = {}
         if result["info"].get("solid"):
@@ -94,7 +95,7 @@ def register(router: Router, app) -> None:
             ctx.query.require("entry"),
             encoding=_normalize_encoding(ctx.query.get("encoding")),
             password_token=ctx.query.get("password_token"),
-            depth=ctx.query.get_int("depth", 1),
+            chain=archive.parse_chain(ctx.query.get("nested")),
         )
 
     @router.get("/api/archive/encodings")
@@ -155,10 +156,10 @@ def register(router: Router, app) -> None:
         task = app.tasks.cancel(ctx.user, ctx.params["task_id"])
         httputil.write_json(ctx.handler, task.to_dict())
 
-    @router.get("/api/health")
+    @router.get("/api/health", public=True)
     def health(ctx: RequestContext) -> None:
-        """存活探针，``cmd/main status`` 之外的补充检查手段。"""
-        httputil.write_json(ctx.handler, {"ok": True})
+        """存活探针。免身份校验——它不返回任何用户数据，且要能被外部监控直接调用。"""
+        httputil.write_json(ctx.handler, {"ok": True, "version": _version()})
 
     def api_not_found(ctx: RequestContext) -> None:
         """``/api/`` 下未匹配的路径必须返回 JSON 404，而不是掉进前端 SPA 回退。"""

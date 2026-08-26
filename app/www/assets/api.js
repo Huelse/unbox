@@ -84,6 +84,8 @@ export const api = {
       params: {
         path,
         inner: options.inner || '',
+        // 嵌套链用 | 分隔：条目名里逗号常见、斜杠必然出现，只有 | 足够安全
+        nested: (options.nested || []).join('|'),
         encoding: options.encoding || '',
         password_token: options.passwordToken || '',
         refresh: options.refresh ? 1 : '',
@@ -97,6 +99,7 @@ export const api = {
     buildUrl('api/archive/preview', {
       path,
       entry,
+      nested: (options.nested || []).join('|'),
       encoding: options.encoding || '',
       password_token: options.passwordToken || '',
     }).href,

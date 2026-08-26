@@ -1,5 +1,32 @@
 #!/bin/bash
+# 安装后初始化：可执行位、运行目录、数据库。
 
-### This script is called after the user installs the application.
+set -u
+
+APP_DIR="${TRIM_APPDEST:-/var/apps/Unbox/target}"
+VAR_DIR="${TRIM_PKGVAR:-${APP_DIR}/var}"
+
+# fpk 打包可能丢失可执行位，7zz 拿不到执行权限会让 7z/rar 系格式全部不可用
+chmod +x "${APP_DIR}/bin/7zz" 2>/dev/null || true
+chmod +x "${APP_DIR}/server/server.py" 2>/dev/null || true
+
+mkdir -p "${VAR_DIR}/logs" 2>/dev/null || true
+chmod 750 "${VAR_DIR}" "${VAR_DIR}/logs" 2>/dev/null || true
+
+# 释放卸载清理脚本，供 uninstall_init 在卸载时使用
+if [ -f "${APP_DIR}/scripts/cleanup-unbox.sh" ]; then
+    chmod +x "${APP_DIR}/scripts/cleanup-unbox.sh" 2>/dev/null || true
+fi
+
+# 提前建库并跑一次自检：把「装完点开才发现起不来」提前到安装阶段暴露
+PYTHON=""
+for candidate in "/var/apps/python312/target/bin/python3" "/usr/local/python312/bin/python3"; do
+    [ -x "${candidate}" ] && { PYTHON="${candidate}"; break; }
+done
+[ -z "${PYTHON}" ] && PYTHON="$(command -v python3 2>/dev/null)"
+
+if [ -n "${PYTHON}" ] && [ -f "${APP_DIR}/server/server.py" ]; then
+    "${PYTHON}" "${APP_DIR}/server/server.py" --check >> "${VAR_DIR}/install.log" 2>&1 || true
+fi
 
 exit 0

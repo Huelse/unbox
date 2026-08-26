@@ -1,5 +1,40 @@
 #!/bin/bash
+# 安装前检查：解释器与自带二进制是否可用。
+# 这里失败会中止安装，因此只检查真正的硬性前提。
 
-### This script is called before the user installs the application.
+set -u
+
+TEMP_LOG="${TRIM_TEMP_LOGFILE:-/dev/null}"
+
+fail() {
+    echo "$1" > "${TEMP_LOG}"
+    echo "$1" >&2
+    exit 1
+}
+
+# 1. Python 解释器
+PYTHON=""
+for candidate in "/var/apps/python312/target/bin/python3" "/usr/local/python312/bin/python3"; do
+    [ -x "${candidate}" ] && { PYTHON="${candidate}"; break; }
+done
+[ -z "${PYTHON}" ] && PYTHON="$(command -v python3 2>/dev/null)"
+[ -z "${PYTHON}" ] && fail "未找到 python3 解释器，Unbox 需要 Python 3.11 或更高版本。"
+
+# 2. 版本下限：代码用了 3.11 的语法特性
+if ! "${PYTHON}" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+    fail "Python 版本过低（$("${PYTHON}" -V 2>&1)），Unbox 需要 3.11 或更高版本。"
+fi
+
+# 3. 标准库完整性：发行版可能裁剪掉压缩模块
+if ! "${PYTHON}" -c 'import zipfile, tarfile, sqlite3, zlib, lzma, bz2' 2>/dev/null; then
+    fail "当前 Python 缺少必要的标准库模块（zipfile / tarfile / sqlite3 / zlib / lzma / bz2）。"
+fi
+
+# 4. 架构与自带 7zz 是否匹配（不匹配只警告：7z 系格式不可用，zip/tar 仍然能用）
+ARCH="$(uname -m)"
+case "${ARCH}" in
+    x86_64|amd64|aarch64|arm64) ;;
+    *) echo "警告：未在 ${ARCH} 架构上验证过，7z/rar 等格式可能不可用。" >&2 ;;
+esac
 
 exit 0

@@ -206,3 +206,67 @@ README §4 写的是「rar → 系统 `unrar` → 7zz 兜底」。
 `_ProcessStream.close()` 原来只在「进程仍在运行」时关闭 stdout。进程已自然退出时
 管道不会被关，长期运行的服务预览几千个文件就会把 fd 用光。
 已改为无条件关闭 stdout 与 stderr；测试以 `-W error::ResourceWarning` 复跑验证。
+
+### P3 — FPK 打包上架 ✅
+- [x] `manifest` 全字段（`micro_app=true` 供 JS SDK、`os_min_version=1.2.0401` 供授权接口、
+      `ctl_stop=true`、`checkport=false`；网关模式不需要 `service_port`）
+- [x] `cmd/main` start/stop/status + 解释器探测 + 启动快速失败检测；
+      其余 8 个生命周期脚本全部实现并 `chmod +x`
+- [x] `config/privilege` 非 root 运行用户 `unbox`；`config/resource` 声明三个 api-scope
+- [x] `wizard/install` + `wizard/config`（并发数、默认冲突策略），值经 `unbox.settings`
+      进入服务并透出到 `/api/capabilities`，前端解压对话框用作默认值
+- [x] `app/ui/config`：`gatewayPrefix=/app/Unbox` + `gatewaySocket=app.sock` +
+      24 种 `fileTypes`（文件管理器右键「用 Unbox 打开」，系统追加 `?path=`）
+- [x] `scripts/build.sh`：干净暂存目录 → 按架构放 7zz → `fnpack build` → 双架构出包，
+      并自动做包结构校验
+- [x] `scripts/cleanup-unbox.sh`：清 `@app*` 各目录、`/var/apps/Unbox`、userdel/groupdel
+- [x] `scripts/install-test.sh`：在临时目录里模拟飞牛安装布局，把真包装一遍、跑全部
+      生命周期脚本、经 Unix Socket 验证网关路由与授权拦截
+- [x] 嵌套包预览（逐层物化到 `@apptemp`，深度 ≤ 3，LRU 淘汰，重启清扫）
+- [x] 任务历史清理（`DELETE /api/tasks` + 每用户 100 条自动淘汰）、日志轮转（5MB × 5）
+- [x] `app/LICENSES/`：7-Zip 许可全文 + 说明
+- [x] `.github/workflows/build.yml`：CI 跑 Python 3.11 全量检查；打包 job 需要
+      配置 `secrets.FNPACK_URL`（fnpack 只在飞牛 fnOS 上分发）
+- 验收（实测）：双架构 fpk 出包成功并通过结构校验；安装模拟全绿——
+  install_init/callback → status(3) → start → status(0) → 经 socket 访问
+  `/app/Unbox/api/*` 与前端资源 → 未授权路径被拒 → stop（**1 秒**，预算 10 秒）→
+  socket 已清理 → status(3) → upgrade → config_callback 重启 → uninstall_init。
+- 单测 94 条全绿
+
+### D18 — 不硬性声明 `install_dep_apps=python312`（README §2.1 选了 A，这里选 B + 探测）
+README §2.1 推荐「声明依赖应用中心的 python312」。
+**取舍**：默认**不声明**，`cmd/main` 与 `cmd/install_init` 按
+`/var/apps/python312/target/bin/python3` → `/usr/local/python312/bin/python3` → 系统
+`python3` 的顺序探测。理由：
+1. 依赖 A 的收益主要是拿到 `tarfile.data_filter`，而本项目的安全校验完全自研、
+   刻意不依赖它（README §7 也是这么要求的）；
+2. 代码全程只用标准库且保持 3.11 兼容，系统自带的 3.11.2 完全够用；
+3. **风险不对称**：若 `python312` 这个包名/版本在某些 fnOS 版本上对不上，
+   **整个安装会直接失败**；而不声明的最坏情况只是跑在 3.11.2 上——这正是支持的配置。
+   开发环境无法验证应用中心里是否真有这个包。
+**切换方式**：实机确认后，`./scripts/build.sh --with-python312` 即可出带依赖声明的包，
+无需改代码。
+
+### D19 — 向导去掉 `tips` 字段（fnpack 1.2.3 不认）
+官方文档把 `tips`（只读提示文本）列为向导字段类型之一，但 `fnpack 1.2.3` 的校验器
+拒绝它：`Packing failed. File "install" is not valid due to JSON format or content
+validation failure`。逐类型二分确认——`text` / `password` / `radio` / `checkbox` /
+`select` / `switch` 都通过，只有 `tips` 失败；`stepTitle` 是必填项。
+**取舍**：向导里去掉提示文本，把「Unbox 以独立应用用户运行、需要授权」这件事放到
+manifest 的 `desc` 和应用内的空状态引导里说（后者本来就更醒目、更可操作）。
+
+### D20 — 嵌套包只支持预览，且内层加密包暂不支持逐层输入密码
+嵌套包的实现是「逐层物化到 `@apptemp` 的私有目录」，因此：
+- **只做预览不做解压**：要解压内层包，请先把它本身解出来再打开——避免「解压一个
+  并不真实存在于磁盘上的文件」这种容易让用户困惑的语义，前端已把按钮禁用并说明；
+- **内层包如果自己也加密，当前无法输入密码**：密码会话按「uid + 压缩包真实路径」
+  隔离，而内层包的路径是临时文件。要支持需要给会话加一层嵌套链维度，留到后续；
+- 上限：单个内层包 2 GiB、物化区总量 4 GiB（LRU 淘汰）、深度 ≤ 3、服务重启清扫。
+
+### D21 —（缺陷修复）存活探针曾因缺少网关身份头返回 401
+原实现在路由匹配**之前**统一取身份，导致 `/api/health` 也要求网关头。
+外部监控和安装自检拿不到这个头，探针就永远是 401。
+（这是 `scripts/install-test.sh` 跑真包时发现的。）
+**修复**：改为「先匹配路由、再按路由的 `public` 标记决定是否校验身份」，
+目前只有 `/api/health` 是公开的——它不返回任何用户数据。其余接口一律要求网关身份，
+安装模拟里加了「缺少身份头的数据接口必须 401」的断言。

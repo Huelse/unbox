@@ -85,10 +85,14 @@ class UnboxHandler(BaseHTTPRequestHandler):
         query = httputil.Query(split.query)
 
         try:
-            user = auth.from_headers(self.headers)
-            handler, params = app.router.resolve(method, internal_path)
+            # 先匹配路由再取身份：存活探针这类公开接口不该因为缺少网关头就 401，
+            # 否则外部监控和 cmd/main 的自检都没法用。
+            route, params = app.router.resolve(method, internal_path)
+            user = (
+                auth.anonymous() if route.public else auth.from_headers(self.headers)
+            )
             ctx = RequestContext(self, method, internal_path, query, params, user, app)
-            handler(ctx)
+            route.handler(ctx)
         except AppError as exc:
             self._safe_error(exc)
         except BrokenPipeError:

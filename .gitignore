@@ -9,3 +9,4 @@ __pycache__/
 build/
 # 7zz 二进制由 scripts/build.sh 按架构放入，源文件在 7-zip/ 下
 app/bin/7zz
+dist/

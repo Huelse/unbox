@@ -1,9 +1,7 @@
 {
-  "data-share": {
-    "shares": [
-      {
-        "name": "Unbox"
-      }
-    ]
-  }
+  "api-scope": [
+    "trim.file.userAccess",
+    "trim.file.userAcl",
+    "trim.file.path"
+  ]
 }

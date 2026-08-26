@@ -1,0 +1,35 @@
+[
+  {
+    "stepTitle": "解压设置",
+    "items": [
+      {
+        "type": "select",
+        "field": "wizard_workers",
+        "label": "同时解压的任务数（机械硬盘建议 1~2）",
+        "initValue": "2",
+        "options": [
+          { "label": "1 个（机械硬盘推荐）", "value": "1" },
+          { "label": "2 个（默认）", "value": "2" },
+          { "label": "4 个（固态硬盘）", "value": "4" }
+        ],
+        "rules": [
+          { "required": true, "message": "请选择同时解压的任务数" }
+        ]
+      },
+      {
+        "type": "select",
+        "field": "wizard_conflict",
+        "label": "解压时遇到同名文件的默认处理方式",
+        "initValue": "rename",
+        "options": [
+          { "label": "自动重命名（追加序号）", "value": "rename" },
+          { "label": "跳过，保留原文件", "value": "skip" },
+          { "label": "覆盖原文件", "value": "overwrite" }
+        ],
+        "rules": [
+          { "required": true, "message": "请选择同名文件的处理方式" }
+        ]
+      }
+    ]
+  }
+]

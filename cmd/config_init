@@ -1,5 +1,5 @@
 #!/bin/bash
+# 配置向导提交前：暂不需要额外处理，配置项通过环境变量在启动时读取。
 
-### This script is called before the user change environment variables in application setting page.
-
+set -u
 exit 0

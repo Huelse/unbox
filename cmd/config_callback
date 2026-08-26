@@ -1,5 +1,13 @@
 #!/bin/bash
+# 配置向导提交后：重启服务让新配置（并发数等）生效。
 
-### This script is called after the user change environment variables in application setting page.
+set -u
+
+CMD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ -x "${CMD_DIR}/main" ]; then
+    "${CMD_DIR}/main" stop  >/dev/null 2>&1 || true
+    "${CMD_DIR}/main" start >/dev/null 2>&1 || true
+fi
 
 exit 0

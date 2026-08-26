@@ -40,6 +40,8 @@ class Route(NamedTuple):
     regex: Pattern[str]
     handler: Handler
     template: str
+    #: 是否免身份校验。只有存活探针这类不返回任何用户数据的接口才该置为 True
+    public: bool = False
 
 
 def _compile(template: str) -> Pattern[str]:
@@ -64,21 +66,25 @@ class Router:
         self.gateway_prefix = gateway_prefix.rstrip("/")
         self._routes: List[Route] = []
 
-    def add(self, method: str, template: str, handler: Handler) -> None:
-        self._routes.append(Route(method.upper(), _compile(template), handler, template))
+    def add(self, method: str, template: str, handler: Handler, public: bool = False) -> None:
+        self._routes.append(
+            Route(method.upper(), _compile(template), handler, template, public)
+        )
 
-    def get(self, template: str) -> Callable[[Handler], Handler]:
-        return self._decorator("GET", template)
+    def get(self, template: str, public: bool = False) -> Callable[[Handler], Handler]:
+        return self._decorator("GET", template, public)
 
-    def post(self, template: str) -> Callable[[Handler], Handler]:
-        return self._decorator("POST", template)
+    def post(self, template: str, public: bool = False) -> Callable[[Handler], Handler]:
+        return self._decorator("POST", template, public)
 
-    def delete(self, template: str) -> Callable[[Handler], Handler]:
-        return self._decorator("DELETE", template)
+    def delete(self, template: str, public: bool = False) -> Callable[[Handler], Handler]:
+        return self._decorator("DELETE", template, public)
 
-    def _decorator(self, method: str, template: str) -> Callable[[Handler], Handler]:
+    def _decorator(
+        self, method: str, template: str, public: bool = False
+    ) -> Callable[[Handler], Handler]:
         def wrapper(func: Handler) -> Handler:
-            self.add(method, template, func)
+            self.add(method, template, func, public)
             return func
 
         return wrapper
@@ -92,7 +98,7 @@ class Router:
                 return remainder or "/"
         return path or "/"
 
-    def resolve(self, method: str, path: str) -> Tuple[Handler, Dict[str, str]]:
+    def resolve(self, method: str, path: str) -> Tuple[Route, Dict[str, str]]:
         """匹配路由；路径存在但方法不符时抛 405 语义的 :class:`NotFound` 变体。"""
         method = method.upper()
         path_matched = False
@@ -104,7 +110,7 @@ class Router:
             # HEAD 复用 GET 的处理函数，由响应层跳过 body
             if route.method == method or (method == "HEAD" and route.method == "GET"):
                 params = {k: v for k, v in match.groupdict().items() if v is not None}
-                return route.handler, params
+                return route, params
 
         if path_matched:
             raise NotFound("该接口不支持 %s 方法" % method, code="method_not_allowed", status=405)

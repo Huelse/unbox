@@ -39,6 +39,11 @@ class GatewayUser(NamedTuple):
         return self.numeric_uid is None
 
 
+def anonymous() -> GatewayUser:
+    """公开接口用的空身份。绝不能用它去访问任何用户数据。"""
+    return GatewayUser("", "", False, None)
+
+
 def from_headers(headers: Mapping[str, str]) -> GatewayUser:
     """从请求头解析身份；缺失且非开发模式时抛 :class:`Unauthorized`。"""
     raw_uid = (headers.get(HEADER_UID) or "").strip()

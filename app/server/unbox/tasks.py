@@ -22,7 +22,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Sequence
 
-from . import archive, security
+from . import archive, security, settings
 from .auth import GatewayUser
 from .engines.base import CONFLICT_POLICIES, CONFLICT_SKIP, ExtractionContext
 from .errors import AppError, BadRequest, Canceled, Forbidden, NotFound
@@ -41,24 +41,11 @@ STATE_INTERRUPTED = "interrupted"
 
 TERMINAL_STATES = (STATE_DONE, STATE_FAILED, STATE_CANCELED, STATE_BOMB, STATE_INTERRUPTED)
 
-#: 默认并发数，可由安装向导的 ``wizard_workers`` 覆盖
-DEFAULT_WORKERS = 2
-MAX_WORKERS = 8
-
 #: 单用户保留的历史任务条数，超出按时间淘汰
 HISTORY_LIMIT = 100
 
 #: 队列上限，防止用户狂点提交把内存占满
 QUEUE_LIMIT = 256
-
-
-def _worker_count() -> int:
-    raw = os.environ.get("wizard_workers") or os.environ.get("UNBOX_WORKERS")
-    try:
-        count = int(raw) if raw else DEFAULT_WORKERS
-    except ValueError:
-        count = DEFAULT_WORKERS
-    return max(1, min(MAX_WORKERS, count))
 
 
 class Task:
@@ -145,7 +132,7 @@ class TaskManager:
 
     def startup(self) -> None:
         self._mark_orphans_interrupted()
-        count = _worker_count()
+        count = settings.workers()
         for index in range(count):
             thread = threading.Thread(
                 target=self._worker_loop, name="unbox-worker-%d" % index, daemon=True

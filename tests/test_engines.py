@@ -240,3 +240,100 @@ class TreeLevelTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NestedArchiveTest(unittest.TestCase):
+    """嵌套压缩包：逐层物化、缓存、深度上限。"""
+
+    def setUp(self):
+        import importlib
+
+        self.dir = tempfile.mkdtemp(prefix="unbox-nest-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        os.environ["UNBOX_DEV_ROOTS"] = self.dir
+        os.environ["TRIM_DATA_ACCESSIBLE_PATHS"] = self.dir
+        os.environ["TRIM_PKGVAR"] = os.path.join(self.dir, "var")
+        os.environ["TRIM_PKGTMP"] = os.path.join(self.dir, "tmp")
+        for name in ("unbox.paths", "unbox.access", "unbox.archive", "unbox.app"):
+            importlib.reload(importlib.import_module(name))
+        from unbox.app import Application
+
+        self.app = Application()
+        self.app.startup()
+        self.addCleanup(self.app.shutdown, 3.0)
+
+        from unbox.auth import GatewayUser
+
+        self.user = GatewayUser("1000", "alice", False, 1000)
+        self._build_samples()
+
+    def _build_samples(self):
+        inner = fixtures.build_zip([
+            fixtures.ZipEntry(name="深处的秘密.txt".encode(), data="第三层".encode(), utf8_flag=True),
+        ])
+        mid = fixtures.build_zip([
+            fixtures.ZipEntry(name=b"inner.zip", data=inner, utf8_flag=True),
+            fixtures.ZipEntry(name=b"mid-note.txt", data=b"second", utf8_flag=True),
+        ])
+        outer = fixtures.build_zip([
+            fixtures.ZipEntry(name=b"mid.zip", data=mid, utf8_flag=True),
+            fixtures.ZipEntry(name=b"readme.txt", data=b"top", utf8_flag=True),
+        ])
+        self.outer = os.path.join(self.dir, "outer.zip")
+        with open(self.outer, "wb") as fh:
+            fh.write(outer)
+
+    def list_level(self, chain):
+        from unbox import archive
+
+        return archive.list_level(self.app, self.user, self.outer, chain=chain)
+
+    def test_archive_entries_are_flagged(self):
+        level = self.list_level([])
+        flags = {e["name"]: e.get("is_archive") for e in level["entries"]}
+        self.assertTrue(flags["mid.zip"])
+        self.assertFalse(flags["readme.txt"])
+
+    def test_drill_down_two_levels(self):
+        level = self.list_level(["mid.zip"])
+        self.assertEqual(
+            sorted(e["name"] for e in level["entries"]), ["inner.zip", "mid-note.txt"]
+        )
+        self.assertEqual(level["nest_depth"], 1)
+
+        level = self.list_level(["mid.zip", "inner.zip"])
+        self.assertEqual([e["name"] for e in level["entries"]], ["深处的秘密.txt"])
+        self.assertEqual(level["nest_depth"], 2)
+
+    def test_cached_second_call(self):
+        first = self.list_level(["mid.zip", "inner.zip"])
+        second = self.list_level(["mid.zip", "inner.zip"])
+        self.assertEqual(
+            [e["name"] for e in first["entries"]], [e["name"] for e in second["entries"]]
+        )
+
+    def test_depth_limit(self):
+        from unbox.errors import SecurityError
+
+        with self.assertRaises(SecurityError) as caught:
+            self.list_level(["a.zip", "b.zip", "c.zip", "d.zip"])
+        self.assertEqual(caught.exception.code, "nest_too_deep")
+
+    def test_startup_clears_materialised_files(self):
+        import importlib
+
+        self.list_level(["mid.zip", "inner.zip"])
+        nested_root = os.path.join(self.dir, "tmp", "nested")
+        self.assertTrue(os.listdir(nested_root))
+
+        self.app.shutdown(2.0)
+        for name in ("unbox.paths", "unbox.archive", "unbox.app"):
+            importlib.reload(importlib.import_module(name))
+        from unbox.app import Application
+
+        app2 = Application()
+        app2.startup()
+        try:
+            self.assertFalse(os.path.isdir(nested_root) and os.listdir(nested_root))
+        finally:
+            app2.shutdown(2.0)

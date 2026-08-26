@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import os
-from typing import Optional, Tuple
+from typing import Optional, Sequence, Tuple
 
 from . import archive, encoding as encoding_module, httputil, security
 from .auth import GatewayUser
@@ -84,15 +84,16 @@ def serve(
     entry_name: str,
     encoding: Optional[str] = None,
     password_token: Optional[str] = None,
-    depth: int = 1,
+    chain: Optional[Sequence[str]] = None,
 ) -> None:
-    """处理一次预览请求，直接写响应。"""
-    security.check_nest_depth(depth)
+    """处理一次预览请求，直接写响应。``chain`` 非空时预览的是嵌套包里的文件。"""
+    chain = list(chain or [])
+    security.check_nest_depth(len(chain))
     if not entry_name:
         raise BadRequest("缺少必要参数：entry")
 
     engine, _ = archive.open_engine(
-        app, user, path, encoding=encoding, password_token=password_token
+        app, user, path, encoding=encoding, password_token=password_token, chain=chain
     )
     try:
         entry = engine.find_entry(entry_name)

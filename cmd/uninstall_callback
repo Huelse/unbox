@@ -1,5 +1,12 @@
 #!/bin/bash
+# 卸载后：清理各 @app* 目录下的残留。
+# 用户数据（解压出来的文件）在用户自己的目录里，不属于本应用，绝不触碰。
 
-### This script is called after the user uninstalls the application.
+set -u
+
+if [ -x /tmp/cleanup-unbox.sh ]; then
+    /tmp/cleanup-unbox.sh >/dev/null 2>&1 || true
+    rm -f /tmp/cleanup-unbox.sh
+fi
 
 exit 0

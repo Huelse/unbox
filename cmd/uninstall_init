@@ -1,5 +1,20 @@
 #!/bin/bash
+# 卸载前：停服务、把清理脚本释放到 /tmp 供卸载后阶段使用。
 
-### This script is called after the user uninstalls the application.
+set -u
+
+APP_DIR="${TRIM_APPDEST:-/var/apps/Unbox/target}"
+CMD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 停止服务，等待运行中的解压任务收敛（任务会被标记为「已中断」并落库）
+if [ -x "${CMD_DIR}/main" ]; then
+    "${CMD_DIR}/main" stop >/dev/null 2>&1 || true
+fi
+
+# uninstall_callback 执行时应用目录可能已被删除，因此先把清理脚本复制出去
+if [ -f "${APP_DIR}/scripts/cleanup-unbox.sh" ]; then
+    cp -f "${APP_DIR}/scripts/cleanup-unbox.sh" /tmp/cleanup-unbox.sh 2>/dev/null || true
+    chmod +x /tmp/cleanup-unbox.sh 2>/dev/null || true
+fi
 
 exit 0

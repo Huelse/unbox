@@ -55,5 +55,15 @@ done
 node --no-warnings tests/frontend/render-test.mjs \
   "http://127.0.0.1:$PORT/app/Unbox" "$WORK/archives/中文GBK包.zip" "$ROOT/app/www"
 
+if command -v fnpack >/dev/null 2>&1 && [ -x app/bin/7zz ]; then
+  echo
+  echo "== 打包与安装模拟 =="
+  ./scripts/build.sh x86 >/dev/null
+  ./scripts/install-test.sh | tail -n 3
+else
+  echo
+  echo "== 跳过打包检查（没有 fnpack 或 app/bin/7zz）=="
+fi
+
 echo
 echo "== 全部检查通过 =="

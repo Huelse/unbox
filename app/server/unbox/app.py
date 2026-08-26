@@ -77,6 +77,10 @@ class Application:
         paths.ensure_runtime_dirs()
         self.capabilities  # 触发探测，把结果写进日志
         self.cache.startup()
+
+        from . import archive
+
+        archive.cleanup_nested_cache()  # 清扫上次进程遗留的嵌套包物化文件
         self.tasks.startup()
 
     def shutdown(self, timeout: float = 8.0) -> None:

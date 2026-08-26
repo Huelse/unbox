@@ -26,6 +26,7 @@ const state = {
   capabilities: null,
   archivePath: null,
   inner: '',
+  chain: [],             // 嵌套压缩包的条目链（外 -> 内）
   encoding: '',          // '' = 自动
   passwordToken: null,
   info: null,
@@ -117,11 +118,13 @@ function renderToolbar() {
   // tar 系与 7z 的文件名本来就是 UTF-8，切换编码没有意义
   encodingSelect.disabled = !String(info.format || '').startsWith('zip');
 
+  const nested = state.chain.length > 0;
   mount(dom.toolbar, [
     el('button.btn.primary', {
       text: selectedCount ? `解压所选 (${selectedCount})` : '解压全部',
+      title: nested ? '内层压缩包需要先把它本身解压出来，再打开解压' : '',
       onclick: () => onExtract(selectedCount ? [...state.selection] : null),
-      disabled: !canPreview,
+      disabled: !canPreview || nested,
     }),
     el('button.btn', {
       text: '全选本层',
@@ -152,10 +155,22 @@ function renderCrumbs() {
     mount(dom.crumbs, []);
     return;
   }
-  const parts = state.inner ? state.inner.split('/') : [];
   const nodes = [
-    el('button', { text: `🗜️ ${state.archivePath.split('/').pop()}`, onclick: () => loadLevel('') }),
+    el('button', {
+      text: `🗜️ ${state.archivePath.split('/').pop()}`,
+      onclick: () => enterNested([], ''),
+    }),
   ];
+  // 嵌套包各层：点任意一层可以退回到那一层
+  state.chain.forEach((name, index) => {
+    nodes.push(el('span.sep', { text: '›' }));
+    nodes.push(el('button', {
+      text: `🗜️ ${name.split('/').pop()}`,
+      onclick: () => enterNested(state.chain.slice(0, index + 1), ''),
+    }));
+  });
+
+  const parts = state.inner ? state.inner.split('/') : [];
   parts.forEach((part, index) => {
     const target = parts.slice(0, index + 1).join('/');
     nodes.push(el('span.sep', { text: '/' }));
@@ -195,6 +210,11 @@ function renderNotices() {
     if (info.missing_volumes?.length) {
       items.push(notice('err', '🧩',
         `分卷不完整，缺少：${info.missing_volumes.join('、')}。请把所有分卷放到同一目录后重试。`));
+    }
+    if (state.chain.length) {
+      items.push(notice('info', '🪆',
+        `正在查看第 ${state.chain.length} 层嵌套压缩包（最多 ${info.nest_depth_limit || 3} 层）。`
+        + '内层内容只能预览；要解压请先把这个内层包本身解压出来，再打开它。'));
     }
     if (info.encrypted && !state.passwordToken) {
       items.push(notice('warn', '🔒', [
@@ -244,9 +264,16 @@ function renderListing() {
       },
     });
 
+    // 包中包：点进去当作一个新的层级展开，而不是当普通文件预览
     const label = entry.is_dir
       ? el('span.label.clickable', { text: entry.name, onclick: () => loadLevel(entry.path) })
-      : el('span.label.clickable', { text: entry.name, onclick: () => onPreview(entry) });
+      : entry.is_archive
+        ? el('span.label.clickable', {
+            text: entry.name,
+            title: '点击展开这个压缩包',
+            onclick: () => enterNested([...state.chain, entry.path], ''),
+          })
+        : el('span.label.clickable', { text: entry.name, onclick: () => onPreview(entry) });
 
     const row = el(`tr${checked ? '.selected' : ''}`, {}, [
       el('td.check', {}, checkbox),
@@ -254,6 +281,7 @@ function renderListing() {
         el('span', { text: entry.encrypted ? '🔒' : iconFor(entry) }),
         label,
         entry.kind === 'symlink' ? el('span.badge.warn', { text: '链接' }) : null,
+        entry.is_archive ? el('span.badge.run', { text: '可展开' }) : null,
       ]),
       el('td.num', { text: entry.is_dir ? `${entry.child_count ?? 0} 项` : formatSize(entry.size) }),
       el('td.num', { text: entry.is_dir ? '' : formatSize(entry.packed_size) }),
@@ -289,12 +317,13 @@ async function loadLevel(inner = '', options = {}) {
   try {
     const data = await api.listArchive(state.archivePath, {
       inner,
+      nested: state.chain,
       encoding: state.encoding,
       passwordToken: state.passwordToken,
       refresh: options.refresh,
       signal: listAbort.signal,
     });
-    state.info = data.info;
+    state.info = { ...data.info, nest_depth_limit: data.nest_depth_limit };
     state.entries = data.entries;
     state.loading = false;
     renderListing();
@@ -343,6 +372,13 @@ function renderAuthorizationPrompt(path, message) {
   ]));
 }
 
+/** 切换到嵌套链的某一层（空数组表示回到最外层压缩包） */
+function enterNested(chain, inner) {
+  state.chain = chain;
+  state.selection.clear();
+  loadLevel(inner || '');
+}
+
 /* -- 动作 -------------------------------------------------------------- */
 
 async function onOpenArchive() {
@@ -353,6 +389,7 @@ async function onOpenArchive() {
 function openArchive(path) {
   state.archivePath = path;
   state.inner = '';
+  state.chain = [];
   state.encoding = '';
   state.passwordToken = null;
   state.info = null;
@@ -389,6 +426,7 @@ async function onPreview(entry) {
     if (!ok) return;
   }
   const url = api.previewUrl(state.archivePath, entry.path, {
+    nested: state.chain,
     encoding: state.encoding,
     passwordToken: state.passwordToken,
   });
@@ -458,8 +496,10 @@ async function onExtract(entries) {
   if (!dest) return;
   state.lastDest = dest;
 
+  // 默认值来自安装/配置向导（capabilities.settings.default_conflict）
+  const defaultConflict = state.capabilities?.settings?.default_conflict || 'rename';
   const conflictSelect = el('select', {}, Object.entries(CONFLICT_LABELS).map(
-    ([value, label]) => el('option', { value, text: label, selected: value === 'rename' }),
+    ([value, label]) => el('option', { value, text: label, selected: value === defaultConflict }),
   ));
 
   const confirmed = await new Promise((resolve) => {
