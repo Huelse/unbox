@@ -173,12 +173,15 @@ class Capabilities:
         put("lzma", "single" if self.modules.get("lzma") else ("7z" if has_7z else None))
         put("zst", "zstd" if has_zstd else ("7z" if has_7z else None))
 
-        if has_unrar:
-            put("rar", "unrar")
-        elif has_7z:
-            put("rar", "7z", "使用自带 7zz 处理")
+        # RAR 优先用自带 7zz：随包分发、版本已知、rar5 支持完整，且与其他格式共用
+        # 同一条经过测试的代码路径。系统 unrar 版本未知（可能是不支持 rar5 的
+        # unrar-free），只在 7zz 缺失时兜底。详见 docs/TASKS.md 的 D13。
+        if has_7z:
+            put("rar", "7z")
+        elif has_unrar:
+            put("rar", "unrar", "使用系统 unrar 处理")
         else:
-            put("rar", None, "需要 unrar 或 7zz")
+            put("rar", None, "需要 7zz 或 unrar")
 
         for format_id in ("7z", "iso", "cab", "wim", "dmg", "rpm", "deb", "arj", "lzh", "cpio", "vhd", "split"):
             put(format_id, "7z" if has_7z else None, "" if has_7z else "需要 7zz")

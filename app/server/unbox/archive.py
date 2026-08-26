@@ -90,14 +90,18 @@ def load_index(
 ) -> Dict[str, Any]:
     """取得压缩包的完整索引（``{"info": ..., "entries": [...]}``），优先走缓存。"""
     real = resolve_archive(user, path)
-    key = _cache_key(real, encoding)
+
+    # 用到密码的压缩包**完全不走缓存**：缓存按文件指纹作键，与用户无关，
+    # 一旦把「解密后的目录树」写进去，另一个没有密码的用户就能直接读到它。
+    password = app.sessions.resolve(user.uid, real, password_token) if password_token else None
+    key = None if password else _cache_key(real, encoding)
 
     if key and not refresh:
         cached = app.cache.get(key)
         if cached is not None:
             return cached
 
-    engine, _ = open_engine(app, user, path, encoding=encoding, password_token=password_token)
+    engine, _ = open_engine(app, user, path, encoding=encoding, password=password)
     try:
         entries = engine.list_entries()
         info = engine.info()
@@ -108,9 +112,7 @@ def load_index(
         "info": info.to_dict(),
         "entries": [entry.to_dict() for entry in entries],
     }
-    # 加密包的条目名可能本身就需要密码才拿得到，这类结果不入库，避免把
-    # 「未解密的空索引」缓存成永久状态
-    if key and not info.header_encrypted:
+    if key:
         app.cache.put(key, index)
     return index
 
