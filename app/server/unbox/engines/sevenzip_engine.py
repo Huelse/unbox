@@ -35,6 +35,7 @@ import stat
 import subprocess
 import threading
 import time
+import uuid
 from typing import BinaryIO, Dict, List, Optional, Sequence, Tuple
 
 from .. import security
@@ -75,6 +76,16 @@ _VOLUME_MARKERS = ("Unexpected end of archive", "Missing volume", "cannot find v
 
 #: 暂存目录前缀
 STAGING_PREFIX = ".unbox-staging-"
+
+
+def new_staging_dir(dest: str) -> str:
+    """为一次解压分配唯一的暂存目录。
+
+    放在**目标目录内部**是为了保证同卷——搬移才是 `rename` 而不是跨设备复制。
+    名字必须每次唯一：worker 数 ≥ 2 时，两个任务解压到同一个目标目录会共用
+    以 pid 命名的暂存区，互相搬走对方的文件。
+    """
+    return os.path.join(dest, "%s%s" % (STAGING_PREFIX, uuid.uuid4().hex[:12]))
 
 
 def find_7z() -> Optional[str]:
@@ -439,7 +450,7 @@ class SevenZipEngine(ArchiveEngine):
             ctx.flush_progress()
             return ExtractResult(0, 0, ctx.blocked, list(ctx.warnings), ctx.blocked)
 
-        staging = os.path.join(ctx.dest, "%s%d" % (STAGING_PREFIX, os.getpid()))
+        staging = new_staging_dir(ctx.dest)
         list_file = None
         try:
             os.makedirs(staging, mode=0o700, exist_ok=True)

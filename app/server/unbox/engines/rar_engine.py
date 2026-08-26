@@ -46,7 +46,7 @@ from .base import (
     ExtractResult,
 )
 from .sevenzip_engine import (
-    STAGING_PREFIX, _close_pipe, _collect, _mode_from_string, _terminate,
+    _close_pipe, _collect, _mode_from_string, _terminate, new_staging_dir,
 )
 
 log = get_logger("engine.rar")
@@ -252,7 +252,7 @@ class RarEngine(ArchiveEngine):
             ctx.flush_progress()
             return ExtractResult(0, 0, ctx.blocked, list(ctx.warnings), ctx.blocked)
 
-        staging = os.path.join(ctx.dest, "%s%d" % (STAGING_PREFIX, os.getpid()))
+        staging = new_staging_dir(ctx.dest)
         try:
             os.makedirs(staging, mode=0o700, exist_ok=True)
             self._run_extract(staging, candidates, ctx)
